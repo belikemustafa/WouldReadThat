@@ -53,8 +53,129 @@
 
   const $ = (id) => document.getElementById(id);
 
+  /* ---------- Mobile Keyboard & Viewport Stability ---------- */
+  const kbState = {
+    active: false,
+    savedScrollY: 0,
+    suppressRestore: false,
+    blurTimer: null
+  };
+
+  function isTextInputElement(el) {
+    if (!el || el.nodeType !== 1) return false;
+    if (el.isContentEditable) return true;
+    const tag = el.tagName;
+    if (tag === 'TEXTAREA' || tag === 'SELECT') return true;
+    if (tag === 'INPUT') {
+      const type = (el.type || 'text').toLowerCase();
+      return !['checkbox', 'radio', 'range', 'button', 'submit', 'reset', 'file', 'hidden', 'color', 'image'].includes(type);
+    }
+    return false;
+  }
+
+  function scrollToInstant(y) {
+    const html = document.documentElement;
+    const prevBehavior = html.style.scrollBehavior;
+    html.style.scrollBehavior = 'auto';
+    window.scrollTo(window.scrollX || 0, y);
+    html.style.scrollBehavior = prevBehavior;
+  }
+
+  function markIntentionalNavigation() {
+    kbState.suppressRestore = true;
+    kbState.savedScrollY = 0;
+  }
+
+  function initMobileKeyboardStability() {
+    const root = document.documentElement;
+    let lastWidth = window.innerWidth;
+
+    const updateStableVh = () => {
+      root.style.setProperty('--stable-vh', `${window.innerHeight * 0.01}px`);
+    };
+    updateStableVh();
+
+    window.addEventListener('resize', () => {
+      if (isTextInputElement(document.activeElement)) return;
+      const curWidth = window.innerWidth;
+      if (Math.abs(curWidth - lastWidth) > 1) {
+        lastWidth = curWidth;
+        updateStableVh();
+      }
+    });
+
+    window.addEventListener('orientationchange', () => {
+      setTimeout(() => {
+        if (isTextInputElement(document.activeElement)) return;
+        lastWidth = window.innerWidth;
+        updateStableVh();
+      }, 250);
+    });
+
+    document.addEventListener('focusin', (e) => {
+      if (!isTextInputElement(e.target)) return;
+      clearTimeout(kbState.blurTimer);
+      const isTouchViewport = window.matchMedia('(max-width: 768px), (pointer: coarse)').matches;
+      if (!kbState.active) {
+        kbState.active = true;
+        kbState.savedScrollY = window.scrollY;
+        kbState.suppressRestore = false;
+      }
+      if (isTouchViewport) {
+        document.body.classList.add('kb-open');
+        const inOverlay = Boolean(e.target.closest('.modal-backdrop, .drawer-backdrop, .filter-panel'));
+        if (inOverlay) {
+          const anchorY = kbState.savedScrollY;
+          requestAnimationFrame(() => {
+            if (Math.abs(window.scrollY - anchorY) > 2) scrollToInstant(anchorY);
+          });
+        }
+      }
+    });
+
+    document.addEventListener(
+      'touchmove',
+      (e) => {
+        if (!kbState.active) return;
+        if (!e.target.closest('.modal-backdrop, .drawer-backdrop, .filter-panel')) {
+          kbState.suppressRestore = true;
+        }
+      },
+      { passive: true }
+    );
+
+    document.addEventListener('focusout', (e) => {
+      if (!isTextInputElement(e.target)) return;
+      clearTimeout(kbState.blurTimer);
+      kbState.blurTimer = setTimeout(() => {
+        if (isTextInputElement(document.activeElement)) return;
+        const shouldRestore = kbState.active && !kbState.suppressRestore;
+        const savedY = kbState.savedScrollY;
+        kbState.active = false;
+        document.body.classList.remove('kb-open');
+        if (shouldRestore) {
+          const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+          const targetY = Math.max(0, Math.min(savedY, maxScroll));
+          const vvOffset = window.visualViewport ? window.visualViewport.offsetTop : 0;
+          if (Math.abs(window.scrollY - targetY) > 2 || vvOffset > 1) {
+            scrollToInstant(targetY);
+          }
+        }
+      }, 140);
+    });
+
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', () => {
+        if (!kbState.active && window.visualViewport.offsetTop > 1) {
+          scrollToInstant(window.scrollY);
+        }
+      });
+    }
+  }
+
   /* ---------- Init ---------- */
   document.addEventListener('DOMContentLoaded', () => {
+    initMobileKeyboardStability();
     applySavedAppearance();
     renderSettingsControls();
     renderFilterControls();
@@ -101,12 +222,19 @@
   }
 
   function closeSettings() {
+    if ($('settingsDrawer').contains(document.activeElement)) {
+      document.activeElement.blur();
+    }
     $('settingsDrawer').classList.add('hidden');
   }
 
   /* ---------- View Switching ---------- */
   function switchView(viewName, { skipAutoDiscover = false } = {}) {
     state.view = viewName;
+    markIntentionalNavigation();
+    if (isTextInputElement(document.activeElement)) {
+      document.activeElement.blur();
+    }
     closeAllPopovers();
     document.querySelectorAll('.view-section').forEach((el) => el.classList.remove('active'));
     document.querySelectorAll('.nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.view === viewName));
@@ -127,6 +255,9 @@
       if (box === exceptBox) {
         anyOpen = true;
         return;
+      }
+      if (box.contains(document.activeElement) && isTextInputElement(document.activeElement)) {
+        document.activeElement.blur();
       }
       box.classList.remove('open');
       box.querySelector('.filter-panel')?.classList.add('hidden');
@@ -1111,8 +1242,16 @@
       btn.addEventListener('click', () => {
         const dest = btn.dataset.mobileNav;
         if (dest === 'search') {
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-          setTimeout(() => $('conciergeInput').focus(), 220);
+          markIntentionalNavigation();
+          scrollToInstant(0);
+          const input = $('conciergeInput');
+          if (input) {
+            try {
+              input.focus({ preventScroll: true });
+            } catch {
+              input.focus();
+            }
+          }
           return;
         }
         switchView(dest);
@@ -1211,6 +1350,7 @@
     // Search
     $('conciergeSearchForm').addEventListener('submit', (e) => {
       e.preventDefault();
+      $('conciergeInput').blur();
       runConciergeSearch($('conciergeInput').value, false);
     });
     $('aiConciergeBtn').addEventListener('click', () => runConciergeSearch($('conciergeInput').value, true));
