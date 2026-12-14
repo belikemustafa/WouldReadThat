@@ -7,6 +7,20 @@
   const CFG = window.WRT_CONFIG;
   const API = window.WRT_API;
 
+  function sanitizeHttpUrl(raw) {
+    try {
+      const u = new URL(String(raw || ''));
+      return u.protocol === 'https:' || u.protocol === 'http:' ? u.href : '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function sanitizeCssUrl(raw) {
+    const safe = sanitizeHttpUrl(raw);
+    return safe ? safe.replace(/['"()\\]/g, (ch) => encodeURIComponent(ch)) : '';
+  }
+
   const SVG_LAUREL = `<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 4C3.5 7 3.5 14 8 19M17 4c3.5 3 3.5 10-1 15M8 19h8"/></svg>`;
   const SVG_SG_BARS = `<svg viewBox="0 0 18 14" width="13" height="11" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="1.5" y="6" width="3" height="7" rx="0.8"/><rect x="7" y="2" width="3" height="11" rx="0.8"/><rect x="12.5" y="4.5" width="3" height="8.5" rx="0.8"/></svg>`;
 
@@ -868,14 +882,16 @@
       const readingTime = d.pages ? `~${Math.max(1, Math.round(d.pages / 40))}h read` : '';
       const goodreadsSearch = `https://www.goodreads.com/search?q=${encodeURIComponent(`${d.displayTitle} ${d.authorDisplay}`)}`;
       const storygraphSearch = `https://app.thestorygraph.com/browse?search_term=${encodeURIComponent(`${d.displayTitle} ${d.authorDisplay}`)}`;
-      const detailCover = d.coverLargeUrl || d.posterUrl || '';
+      const detailCover = sanitizeHttpUrl(d.coverLargeUrl || d.posterUrl || '');
+      const detailCoverCss = sanitizeCssUrl(detailCover);
+      const safeOpenLibraryUrl = sanitizeHttpUrl(d.openLibraryUrl) || 'https://openlibrary.org/';
 
       body.innerHTML = `
-        <div class="detail-banner detail-book-banner" ${detailCover ? `style="background-image:url('${detailCover}')"` : ''}></div>
+        <div class="detail-banner detail-book-banner" ${detailCoverCss ? `style="background-image:url('${escapeHtml(detailCoverCss)}')"` : ''}></div>
         <div class="detail-content">
           ${
             detailCover
-              ? `<img class="detail-poster" src="${detailCover}" data-fallback-src="${escapeHtml(d.fallbackPosterUrl || '')}" alt="${escapeHtml(d.displayTitle)}" decoding="async" data-fallback-title="${escapeHtml(d.displayTitle)}" data-fallback-author="${escapeHtml(d.authorDisplay)}" />`
+              ? `<img class="detail-poster" src="${escapeHtml(detailCover)}" data-fallback-src="${escapeHtml(sanitizeHttpUrl(d.fallbackPosterUrl || ''))}" alt="${escapeHtml(d.displayTitle)}" decoding="async" referrerpolicy="no-referrer" data-fallback-title="${escapeHtml(d.displayTitle)}" data-fallback-author="${escapeHtml(d.authorDisplay)}" />`
               : buildCoverPlaceholderHTML(d.displayTitle, d.authorDisplay, 'detail-poster')
           }
           <div>
@@ -911,7 +927,7 @@
             <div class="detail-actions">
               <button class="btn-accent" id="detailOpenReaderBtn">Open Reading Room</button>
               <button class="btn-outline" id="detailShelfBtn">${saved ? '✓ On Reading Shelf' : '+ Reading Shelf'}</button>
-              <a class="btn-ghost" target="_blank" rel="noopener noreferrer" href="${d.openLibraryUrl}">Open Library ↗</a>
+              <a class="btn-ghost" target="_blank" rel="noopener noreferrer" href="${escapeHtml(safeOpenLibraryUrl)}">Open Library ↗</a>
               <a class="btn-ghost" target="_blank" rel="noopener noreferrer" href="${goodreadsSearch}">Goodreads ↗</a>
               <a class="btn-ghost" target="_blank" rel="noopener noreferrer" href="${storygraphSearch}">StoryGraph ↗</a>
             </div>
@@ -1012,7 +1028,7 @@
         }
 
         <div class="reader-footer-cta">
-          <a class="btn-accent" href="${iaReadLink}" target="_blank" rel="noopener noreferrer">${accessLabel}</a>
+          <a class="btn-accent" href="${escapeHtml(sanitizeHttpUrl(iaReadLink) || 'https://openlibrary.org/')}" target="_blank" rel="noopener noreferrer">${escapeHtml(accessLabel)}</a>
         </div>
       </div>`;
 
@@ -1129,13 +1145,60 @@
     attachCoverFallbacks(grid);
   }
 
-  /* ---------- Member Auth (Log In / Sign Up) ---------- */
-  async function sha256(text) {
+  /* ---------- Member Auth (PBKDF2-SHA256 with Legacy Migration) ---------- */
+  const PBKDF2_ITERATIONS = 100000;
+
+  async function legacySha256(text) {
     const buf = new TextEncoder().encode(text);
     const hash = await crypto.subtle.digest('SHA-256', buf);
     return Array.from(new Uint8Array(hash))
       .map((b) => b.toString(16).padStart(2, '0'))
       .join('');
+  }
+
+  function bytesToHex(bytes) {
+    return Array.from(bytes)
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  }
+
+  function hexToBytes(hex) {
+    const clean = String(hex || '').trim();
+    const out = new Uint8Array(clean.length / 2);
+    for (let i = 0; i < out.length; i++) {
+      out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+    }
+    return out;
+  }
+
+  async function derivePbkdf2Hash(password, saltHex, iterations = PBKDF2_ITERATIONS) {
+    const enc = new TextEncoder();
+    const keyMaterial = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveBits']);
+    const bits = await crypto.subtle.deriveBits(
+      { name: 'PBKDF2', salt: hexToBytes(saltHex), iterations, hash: 'SHA-256' },
+      keyMaterial,
+      256
+    );
+    return bytesToHex(new Uint8Array(bits));
+  }
+
+  async function createPasswordRecord(password) {
+    const salt = new Uint8Array(16);
+    crypto.getRandomValues(salt);
+    const saltHex = bytesToHex(salt);
+    const hash = await derivePbkdf2Hash(password, saltHex, PBKDF2_ITERATIONS);
+    return { algo: 'pbkdf2-sha256', iter: PBKDF2_ITERATIONS, salt: saltHex, hash };
+  }
+
+  async function verifyUserPassword(username, password, record) {
+    if (!record) return { ok: false, migrate: false };
+    if (record.algo === 'pbkdf2-sha256' && record.salt && record.hash) {
+      const iter = Number.isInteger(record.iter) && record.iter >= 10000 ? record.iter : PBKDF2_ITERATIONS;
+      const derived = await derivePbkdf2Hash(password, record.salt, iter);
+      return { ok: derived === record.hash, migrate: false };
+    }
+    const legacy = await legacySha256(`${username}::wrt_library_salt::${password}`);
+    return { ok: legacy === record.hash, migrate: legacy === record.hash };
   }
 
   function openAuthModal(mode = 'login') {
@@ -1197,7 +1260,6 @@
     }
 
     const users = JSON.parse(localStorage.getItem(CFG.STORAGE_KEYS.USERS) || '{}');
-    const hashed = await sha256(`${username}::wrt_library_salt::${password}`);
 
     if (state.authMode === 'signup') {
       if (password !== $('authConfirmPassword').value) {
@@ -1211,16 +1273,23 @@
         return;
       }
       const displayName = $('authDisplayName').value.trim() || username;
-      users[username] = { hash: hashed, displayName, createdAt: Date.now() };
+      const pwRec = await createPasswordRecord(password);
+      users[username] = { ...pwRec, displayName, createdAt: Date.now() };
       localStorage.setItem(CFG.STORAGE_KEYS.USERS, JSON.stringify(users));
       state.activeUser = username;
       localStorage.setItem(CFG.STORAGE_KEYS.ACTIVE_USER, username);
       showToast(`Welcome, ${displayName}!`);
     } else {
-      if (!users[username] || users[username].hash !== hashed) {
+      const check = await verifyUserPassword(username, password, users[username]);
+      if (!check.ok) {
         errEl.textContent = 'Incorrect username or password.';
         errEl.classList.remove('hidden');
         return;
+      }
+      if (check.migrate) {
+        const pwRec = await createPasswordRecord(password);
+        users[username] = { ...users[username], ...pwRec };
+        localStorage.setItem(CFG.STORAGE_KEYS.USERS, JSON.stringify(users));
       }
       state.activeUser = username;
       localStorage.setItem(CFG.STORAGE_KEYS.ACTIVE_USER, username);

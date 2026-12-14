@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=overlays-content" />
+  <meta name="referrer" content="strict-origin-when-cross-origin" />
   <meta name="description" content="Would Read That — Curated literary archive and precision book discovery studio powered by Open Library." />
   <meta name="theme-color" content="#0a0c0f" />
   <title>Would Read That — Curated Literary Archive</title>
@@ -15,6 +16,7 @@
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
+  <a href="#main-content" class="skip-link">Skip to main content</a>
   <!-- Ambient Literary Glow -->
   <div class="ambient-vignette" aria-hidden="true"></div>
 
@@ -71,7 +73,7 @@
   <div class="sheet-backdrop hidden" id="sheetBackdrop"></div>
 
   <!-- Main Content -->
-  <main class="main-shell">
+  <main class="main-shell" id="main-content" tabindex="-1">
     <!-- Literary Search Bar -->
     <section class="search-bar-section">
       <form id="conciergeSearchForm" class="concierge-form" autocomplete="off">
@@ -628,7 +630,7 @@
       <div class="auth-header">
         <span class="eyebrow">MEMBER LIBRARY</span>
         <h2 id="authModalTitle">Log In to Would Read That</h2>
-        <p class="helper-note">Passwords are salted &amp; SHA-256 hashed locally. Each reader keeps a private reading shelf.</p>
+        <p class="helper-note">Passwords are salted &amp; PBKDF2-SHA256 hashed locally. Each reader keeps a private reading shelf.</p>
       </div>
 
       <div class="auth-tabs" id="authTabs">
