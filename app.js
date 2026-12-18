@@ -345,24 +345,26 @@
     const item = state.heroItems[state.heroIndex];
     const saved = isInShelf(item.id);
     const metaPayload = serializeShelfPayload(item);
-    const heroImgUrl = item.coverLargeUrl || item.posterUrl || '';
+    const heroImgUrl = sanitizeHttpUrl(item.coverLargeUrl || item.posterUrl || '');
+    const heroBackdropCss = sanitizeCssUrl(heroImgUrl);
+    const safeFallbackUrl = sanitizeHttpUrl(item.fallbackPosterUrl || '');
 
     $('heroTrack').innerHTML = `
       <div class="hero-slide hero-book-slide">
-        ${heroImgUrl ? `<div class="hero-backdrop-blur" style="background-image:url('${heroImgUrl}')"></div>` : ''}
+        ${heroBackdropCss ? `<div class="hero-backdrop-blur" style="background-image:url('${escapeHtml(heroBackdropCss)}')"></div>` : ''}
         <div class="hero-layout">
           <div class="hero-book-jacket-wrap">
             ${
               heroImgUrl
-                ? `<img class="hero-book-jacket" src="${heroImgUrl}" data-fallback-src="${escapeHtml(item.fallbackPosterUrl || '')}" alt="${escapeHtml(item.displayTitle)}" fetchpriority="high" decoding="async" data-fallback-title="${escapeHtml(item.displayTitle)}" data-fallback-author="${escapeHtml(item.authorDisplay)}" />`
+                ? `<img class="hero-book-jacket" src="${escapeHtml(heroImgUrl)}" data-fallback-src="${escapeHtml(safeFallbackUrl)}" alt="${escapeHtml(item.displayTitle)}" fetchpriority="high" decoding="async" data-fallback-title="${escapeHtml(item.displayTitle)}" data-fallback-author="${escapeHtml(item.authorDisplay)}" />`
                 : buildCoverPlaceholderHTML(item.displayTitle, item.authorDisplay, 'hero-book-jacket')
             }
           </div>
           <div class="hero-content">
             <div class="hero-badges">
-              <span class="award-badge">${escapeHtml(item.authorDisplay)} · ${item.displayYear}${item.pages ? ` · ${item.pages} pp.` : ''}</span>
-              ${item.hasGoodreads ? `<span class="rating-pill rating-gr">★ ${item.goodreadsScore.toFixed(2)} GR</span>` : ''}
-              ${item.hasStorygraph ? `<span class="rating-pill rating-sg">${SVG_SG_BARS} ${item.storygraphScore.toFixed(2)}</span>` : ''}
+              <span class="award-badge">${escapeHtml(item.authorDisplay)} · ${escapeHtml(item.displayYear)}${item.pages ? ` · ${escapeHtml(item.pages)} pp.` : ''}</span>
+              ${item.hasGoodreads ? `<span class="rating-pill rating-gr">★ ${Number(item.goodreadsScore).toFixed(2)} GR</span>` : ''}
+              ${item.hasStorygraph ? `<span class="rating-pill rating-sg">${SVG_SG_BARS} ${Number(item.storygraphScore).toFixed(2)}</span>` : ''}
               ${item.awardBadge ? `<span class="award-badge">${SVG_LAUREL} ${escapeHtml(item.awardBadge)}</span>` : ''}
             </div>
             <h1 class="hero-title">${escapeHtml(item.displayTitle)}</h1>
@@ -506,7 +508,7 @@
 
   function syncFilterBadges() {
     const f = state.filters;
-    const fmtLabel = CFG.FORMATS[f.format]?.label || 'All Books';
+    const fmtLabel = Object.hasOwn(CFG.FORMATS, f.format) ? CFG.FORMATS[f.format]?.label || 'All Books' : 'All Books';
     const langObj = CFG.LANGUAGES.find((l) => l.code === f.language);
     const langLabel = f.language ? (langObj?.name.slice(0, 3).toUpperCase() || f.language.toUpperCase()) : 'Any';
     $('badge-format').textContent = `${fmtLabel} · ${langLabel}`;
@@ -562,7 +564,8 @@
     const f = state.filters;
     const chips = [];
     if (f.format && f.format !== 'all') {
-      chips.push({ type: 'format', id: '', label: CFG.FORMATS[f.format]?.label || f.format });
+      const fmtLabel = Object.hasOwn(CFG.FORMATS, f.format) ? CFG.FORMATS[f.format]?.label || f.format : f.format;
+      chips.push({ type: 'format', id: '', label: fmtLabel });
     }
     if (f.language) {
       const langName = CFG.LANGUAGES.find((l) => l.code === f.language)?.name || f.language.toUpperCase();
@@ -762,7 +765,7 @@
       };
 
       const handleFailure = () => {
-        const secondary = img.dataset.fallbackSrc;
+        const secondary = sanitizeHttpUrl(img.dataset.fallbackSrc);
         if (!triedSecondary && secondary && img.src !== secondary) {
           triedSecondary = true;
           img.src = secondary;
@@ -793,17 +796,18 @@
     missing.forEach((item) => {
       API.hydrateWikiCover(item)
         .then((url) => {
-          if (!url || !rootEl.isConnected) return;
+          const safeUrl = sanitizeHttpUrl(url);
+          if (!safeUrl || !rootEl.isConnected) return;
           const card = rootEl.querySelector(`.media-card[data-id="${CSS.escape(item.id)}"]`);
           const placeholder = card?.querySelector('.poster-wrap .poster-placeholder');
           if (!card || !placeholder) return;
 
           const img = document.createElement('img');
-          img.src = url;
+          img.src = safeUrl;
           img.alt = item.displayTitle;
           img.loading = 'lazy';
           img.decoding = 'async';
-          img.dataset.fallbackSrc = item.fallbackPosterUrl || '';
+          img.dataset.fallbackSrc = sanitizeHttpUrl(item.fallbackPosterUrl || '');
           img.dataset.fallbackTitle = item.displayTitle;
           img.dataset.fallbackAuthor = item.authorDisplay || '';
           placeholder.replaceWith(img);
@@ -835,13 +839,15 @@
   function createCardHTML(item) {
     const saved = isInShelf(item.id);
     const metaData = serializeShelfPayload(item);
+    const safePosterUrl = sanitizeHttpUrl(item.posterUrl);
+    const safeFallbackUrl = sanitizeHttpUrl(item.fallbackPosterUrl || '');
 
     return `
       <article class="media-card" data-action="open-detail" data-id="${escapeHtml(item.id)}" data-payload="${metaData}">
         <div class="poster-wrap">
           ${
-            item.posterUrl
-              ? `<img src="${item.posterUrl}" data-fallback-src="${escapeHtml(item.fallbackPosterUrl || '')}" alt="${escapeHtml(item.displayTitle)}" loading="lazy" decoding="async" data-fallback-title="${escapeHtml(item.displayTitle)}" data-fallback-author="${escapeHtml(item.authorDisplay)}" />`
+            safePosterUrl
+              ? `<img src="${escapeHtml(safePosterUrl)}" data-fallback-src="${escapeHtml(safeFallbackUrl)}" alt="${escapeHtml(item.displayTitle)}" loading="lazy" decoding="async" data-fallback-title="${escapeHtml(item.displayTitle)}" data-fallback-author="${escapeHtml(item.authorDisplay)}" />`
               : buildCoverPlaceholderHTML(item.displayTitle, item.authorDisplay)
           }
           ${item.awardBadge ? `<span class="card-laurel">${SVG_LAUREL} PRIZE</span>` : ''}
@@ -856,11 +862,11 @@
         <div class="card-body">
           <h3 class="card-title">${escapeHtml(item.displayTitle)}</h3>
           <div class="card-sub">${escapeHtml(item.authorDisplay)}</div>
-          <div class="card-meta-sub">${item.displayYear}${item.pages ? ` · ${item.pages} pp.` : ''}</div>
+          <div class="card-meta-sub">${escapeHtml(item.displayYear)}${item.pages ? ` · ${escapeHtml(item.pages)} pp.` : ''}</div>
           ${item.aiReason ? `<div class="card-sub" style="color:var(--accent);">${escapeHtml(item.aiReason)}</div>` : ''}
           <div class="ratings-strip">
-            ${item.hasGoodreads ? `<span class="rating-pill rating-gr">★ ${item.goodreadsScore.toFixed(2)}</span>` : ''}
-            ${item.hasStorygraph ? `<span class="rating-pill rating-sg">${SVG_SG_BARS} ${item.storygraphScore.toFixed(2)}</span>` : ''}
+            ${item.hasGoodreads ? `<span class="rating-pill rating-gr">★ ${Number(item.goodreadsScore).toFixed(2)}</span>` : ''}
+            ${item.hasStorygraph ? `<span class="rating-pill rating-sg">${SVG_SG_BARS} ${Number(item.storygraphScore).toFixed(2)}</span>` : ''}
             ${!item.hasGoodreads && !item.hasStorygraph ? `<span class="rating-pill rating-unrated">Unrated</span>` : ''}
           </div>
         </div>
@@ -895,13 +901,13 @@
               : buildCoverPlaceholderHTML(d.displayTitle, d.authorDisplay, 'detail-poster')
           }
           <div>
-            <p class="eyebrow">LITERARY DOSSIER · ${d.displayYear}${d.pages ? ` · ${d.pages} PAGES (${readingTime})` : ''}</p>
+            <p class="eyebrow">LITERARY DOSSIER · ${escapeHtml(d.displayYear)}${d.pages ? ` · ${escapeHtml(d.pages)} PAGES (${escapeHtml(readingTime)})` : ''}</p>
             <h2 class="detail-title" id="detailTitle">${escapeHtml(d.displayTitle)}</h2>
             <div class="detail-meta-line">By <strong>${escapeHtml(d.authorDisplay)}</strong>${subjectsLine ? ` · ${escapeHtml(subjectsLine)}` : ''}</div>
 
             <div class="detail-badges-row">
-              ${d.hasGoodreads ? `<span class="rating-pill rating-gr" id="detailGrPill">Goodreads ${d.goodreadsScore.toFixed(2)}/5</span>` : ''}
-              ${d.hasStorygraph ? `<span class="rating-pill rating-sg" id="detailSgPill">${SVG_SG_BARS} StoryGraph ${d.storygraphScore.toFixed(2)}/5</span>` : ''}
+              ${d.hasGoodreads ? `<span class="rating-pill rating-gr" id="detailGrPill">Goodreads ${Number(d.goodreadsScore).toFixed(2)}/5</span>` : ''}
+              ${d.hasStorygraph ? `<span class="rating-pill rating-sg" id="detailSgPill">${SVG_SG_BARS} StoryGraph ${Number(d.storygraphScore).toFixed(2)}/5</span>` : ''}
               ${
                 d.awardBadge
                   ? `<span class="award-badge" id="detailAwardBadge">${SVG_LAUREL} ${escapeHtml(d.awardBadge)}</span>`
@@ -920,7 +926,7 @@
             <div class="detail-credits">
               <div><strong>Author</strong>${escapeHtml(d.authorDisplay)}</div>
               <div><strong>Publishers</strong>${escapeHtml(publishersLine || 'Various Editions')}</div>
-              <div><strong>First Published</strong>${escapeHtml(d.displayYear)}${d.editionCount ? ` · ${d.editionCount} editions` : ''}</div>
+              <div><strong>First Published</strong>${escapeHtml(d.displayYear)}${d.editionCount ? ` · ${escapeHtml(d.editionCount)} editions` : ''}</div>
               ${d.isbn ? `<div><strong>ISBN</strong>${escapeHtml(d.isbn)}</div>` : ''}
             </div>
 
@@ -964,7 +970,9 @@
 
   function openReadingRoom(book) {
     $('readerTitleText').textContent = `${book.displayTitle} — ${book.authorDisplay}`;
-    $('readerExternalLink').href = book.openLibraryUrl || `${CFG.OPEN_LIBRARY_BASE}/works/${encodeURIComponent(book.id)}`;
+    $('readerExternalLink').href =
+      sanitizeHttpUrl(book.openLibraryUrl) ||
+      `${CFG.OPEN_LIBRARY_BASE}/works/${encodeURIComponent(book.id)}`;
 
     const excerptsHtml = (book.excerpts || [])
       .slice(0, 4)
@@ -991,7 +999,7 @@
     $('readerStage').innerHTML = `
       <div class="reader-paper">
         <div class="reader-folio-head">
-          <span class="eyebrow">${escapeHtml(book.authorDisplay)} · ${book.displayYear}${book.pages ? ` · ${book.pages} PAGES` : ''}</span>
+          <span class="eyebrow">${escapeHtml(book.authorDisplay)} · ${escapeHtml(book.displayYear)}${book.pages ? ` · ${escapeHtml(book.pages)} PAGES` : ''}</span>
           <h2 class="reader-book-title">${escapeHtml(book.displayTitle)}</h2>
         </div>
 
@@ -1099,8 +1107,10 @@
   }
 
   function renderShelfView() {
-    const users = JSON.parse(localStorage.getItem(CFG.STORAGE_KEYS.USERS) || '{}');
-    const displayName = state.activeUser ? users[state.activeUser]?.displayName || state.activeUser : 'Guest';
+    const users = readUsers();
+    const displayName = state.activeUser && Object.hasOwn(users, state.activeUser)
+      ? users[state.activeUser]?.displayName || state.activeUser
+      : 'Guest';
     $('shelfHeading').textContent = `${displayName}’s Reading Shelf`;
 
     const list = getShelf();
@@ -1117,13 +1127,15 @@
     }
 
     grid.innerHTML = filtered
-      .map(
-        (item) => `
+      .map((item) => {
+        const safePosterUrl = sanitizeHttpUrl(item.posterUrl);
+        const safeFallbackUrl = sanitizeHttpUrl(item.fallbackPosterUrl || '');
+        return `
       <article class="media-card" data-action="open-detail" data-id="${escapeHtml(item.id)}" data-payload="${serializeShelfPayload(item)}">
         <div class="poster-wrap">
           ${
-            item.posterUrl
-              ? `<img src="${item.posterUrl}" data-fallback-src="${escapeHtml(item.fallbackPosterUrl || '')}" alt="${escapeHtml(item.displayTitle)}" loading="lazy" decoding="async" data-fallback-title="${escapeHtml(item.displayTitle)}" data-fallback-author="${escapeHtml(item.authorDisplay)}" />`
+            safePosterUrl
+              ? `<img src="${escapeHtml(safePosterUrl)}" data-fallback-src="${escapeHtml(safeFallbackUrl)}" alt="${escapeHtml(item.displayTitle)}" loading="lazy" decoding="async" data-fallback-title="${escapeHtml(item.displayTitle)}" data-fallback-author="${escapeHtml(item.authorDisplay)}" />`
               : buildCoverPlaceholderHTML(item.displayTitle, item.authorDisplay)
           }
           <button type="button" class="card-wl-btn ${item.finished ? 'saved' : ''}" data-action="toggle-finished" data-id="${escapeHtml(item.id)}" title="Mark Finished / To Read">
@@ -1133,20 +1145,52 @@
         <div class="card-body">
           <h3 class="card-title">${escapeHtml(item.displayTitle)}</h3>
           <div class="card-sub">${escapeHtml(item.authorDisplay)}</div>
-          <div class="card-meta-sub">${item.displayYear} · ${item.finished ? 'Finished' : 'To Read'}</div>
+          <div class="card-meta-sub">${escapeHtml(item.displayYear)} · ${item.finished ? 'Finished' : 'To Read'}</div>
           <div class="ratings-strip">
             ${item.goodreadsScore ? `<span class="rating-pill rating-gr">★ ${Number(item.goodreadsScore).toFixed(2)}</span>` : ''}
             ${item.storygraphScore ? `<span class="rating-pill rating-sg">${SVG_SG_BARS} ${Number(item.storygraphScore).toFixed(2)}</span>` : ''}
           </div>
         </div>
-      </article>`
-      )
+      </article>`;
+      })
       .join('');
     attachCoverFallbacks(grid);
   }
 
   /* ---------- Member Auth (PBKDF2-SHA256 with Legacy Migration) ---------- */
   const PBKDF2_ITERATIONS = 100000;
+  const RESERVED_USER_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+  function readUsers() {
+    const dict = Object.create(null);
+    try {
+      const parsed = JSON.parse(localStorage.getItem(CFG.STORAGE_KEYS.USERS) || '{}');
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return dict;
+      for (const key of Object.keys(parsed)) {
+        if (RESERVED_USER_KEYS.has(key)) continue;
+        const val = parsed[key];
+        if (val && typeof val === 'object' && !Array.isArray(val)) {
+          dict[key] = val;
+        }
+      }
+    } catch {
+      return dict;
+    }
+    return dict;
+  }
+
+  function timingSafeEqualHex(a, b) {
+    const strA = String(a || '');
+    const strB = String(b || '');
+    const maxLen = Math.max(strA.length, strB.length);
+    let diff = strA.length ^ strB.length;
+    for (let i = 0; i < maxLen; i += 1) {
+      const ca = i < strA.length ? strA.charCodeAt(i) : 0;
+      const cb = i < strB.length ? strB.charCodeAt(i) : 0;
+      diff |= ca ^ cb;
+    }
+    return diff === 0 && maxLen > 0;
+  }
 
   async function legacySha256(text) {
     const buf = new TextEncoder().encode(text);
@@ -1191,14 +1235,18 @@
   }
 
   async function verifyUserPassword(username, password, record) {
-    if (!record) return { ok: false, migrate: false };
+    if (!record) {
+      await derivePbkdf2Hash(password, '00'.repeat(16), PBKDF2_ITERATIONS);
+      return { ok: false, migrate: false };
+    }
     if (record.algo === 'pbkdf2-sha256' && record.salt && record.hash) {
-      const iter = Number.isInteger(record.iter) && record.iter >= 10000 ? record.iter : PBKDF2_ITERATIONS;
+      const iter = Number.isInteger(record.iter) && record.iter >= 10000 && record.iter <= 600000 ? record.iter : PBKDF2_ITERATIONS;
       const derived = await derivePbkdf2Hash(password, record.salt, iter);
-      return { ok: derived === record.hash, migrate: false };
+      return { ok: timingSafeEqualHex(derived, record.hash), migrate: false };
     }
     const legacy = await legacySha256(`${username}::wrt_library_salt::${password}`);
-    return { ok: legacy === record.hash, migrate: legacy === record.hash };
+    const match = timingSafeEqualHex(legacy, record.hash);
+    return { ok: match, migrate: match };
   }
 
   function openAuthModal(mode = 'login') {
@@ -1210,8 +1258,8 @@
   }
 
   function updateAuthUI() {
-    const users = JSON.parse(localStorage.getItem(CFG.STORAGE_KEYS.USERS) || '{}');
-    const isSignedIn = Boolean(state.activeUser && users[state.activeUser]);
+    const users = readUsers();
+    const isSignedIn = Boolean(state.activeUser && Object.hasOwn(users, state.activeUser));
 
     $('guestAuthButtons').classList.toggle('hidden', isSignedIn);
     $('memberProfileBtn').classList.toggle('hidden', !isSignedIn);
@@ -1248,18 +1296,29 @@
 
   async function handleAuthSubmit(e) {
     e.preventDefault();
-    const username = $('authUsername').value.trim().toLowerCase().replace(/[^a-z0-9._-]/g, '');
+    const rawUsername = $('authUsername').value.trim();
     const password = $('authPassword').value;
     const errEl = $('authErrorText');
     errEl.classList.add('hidden');
 
-    if (username.length < 3) {
-      errEl.textContent = 'Username must be at least 3 letters or numbers.';
+    if (rawUsername !== rawUsername.normalize('NFKC') || !/^[A-Za-z0-9._-]{3,32}$/.test(rawUsername)) {
+      errEl.textContent = 'Username must be 3–32 ASCII letters, numbers, dots, underscores, or hyphens.';
+      errEl.classList.remove('hidden');
+      return;
+    }
+    const username = rawUsername.toLowerCase();
+    if (RESERVED_USER_KEYS.has(username)) {
+      errEl.textContent = 'That username is reserved.';
+      errEl.classList.remove('hidden');
+      return;
+    }
+    if (password.length < 4 || password.length > 128) {
+      errEl.textContent = 'Password must be between 4 and 128 characters.';
       errEl.classList.remove('hidden');
       return;
     }
 
-    const users = JSON.parse(localStorage.getItem(CFG.STORAGE_KEYS.USERS) || '{}');
+    const users = readUsers();
 
     if (state.authMode === 'signup') {
       if (password !== $('authConfirmPassword').value) {
@@ -1267,12 +1326,16 @@
         errEl.classList.remove('hidden');
         return;
       }
-      if (users[username]) {
+      if (Object.hasOwn(users, username)) {
         errEl.textContent = 'Username already registered. Please log in.';
         errEl.classList.remove('hidden');
         return;
       }
-      const displayName = $('authDisplayName').value.trim() || username;
+      const cleanDisplayName = $('authDisplayName').value
+        .replace(/[\u0000-\u001F\u007F-\u009F\u200E\u200F\u202A-\u202E\u2066-\u2069\u061C]/g, '')
+        .trim()
+        .slice(0, 64);
+      const displayName = cleanDisplayName || username;
       const pwRec = await createPasswordRecord(password);
       users[username] = { ...pwRec, displayName, createdAt: Date.now() };
       localStorage.setItem(CFG.STORAGE_KEYS.USERS, JSON.stringify(users));
@@ -1280,7 +1343,8 @@
       localStorage.setItem(CFG.STORAGE_KEYS.ACTIVE_USER, username);
       showToast(`Welcome, ${displayName}!`);
     } else {
-      const check = await verifyUserPassword(username, password, users[username]);
+      const record = Object.hasOwn(users, username) ? users[username] : null;
+      const check = await verifyUserPassword(username, password, record);
       if (!check.ok) {
         errEl.textContent = 'Incorrect username or password.';
         errEl.classList.remove('hidden');
@@ -1755,9 +1819,40 @@
         try {
           const imported = JSON.parse(reader.result);
           if (!Array.isArray(imported)) throw new Error();
-          saveShelf(imported);
+          const sanitized = [];
+          for (const raw of imported.slice(0, 2000)) {
+            if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+            const id = String(raw.id ?? '').trim().slice(0, 128);
+            const displayTitle = String(raw.displayTitle ?? raw.title ?? '').trim().slice(0, 200);
+            if (!id || !displayTitle) continue;
+            const pagesNum = Number(raw.pages);
+            const pages = Number.isFinite(pagesNum) && pagesNum > 0 && pagesNum <= 50000 ? Math.round(pagesNum) : null;
+            const grNum = Number(raw.goodreadsScore);
+            const goodreadsScore = Number.isFinite(grNum) && grNum > 0 && grNum <= 5 ? Number(grNum.toFixed(2)) : null;
+            const sgNum = Number(raw.storygraphScore);
+            const storygraphScore = Number.isFinite(sgNum) && sgNum > 0 && sgNum <= 5 ? Number(sgNum.toFixed(2)) : null;
+            const addedNum = Number(raw.addedAt);
+            const addedAt = Number.isFinite(addedNum) && addedNum > 0 ? addedNum : Date.now();
+            sanitized.push({
+              id,
+              displayTitle,
+              authorDisplay: String(raw.authorDisplay ?? '').trim().slice(0, 160) || 'Unknown Author',
+              displayYear: String(raw.displayYear ?? '—').trim().slice(0, 16) || '—',
+              pages,
+              posterUrl: sanitizeHttpUrl(raw.posterUrl),
+              fallbackPosterUrl: sanitizeHttpUrl(raw.fallbackPosterUrl),
+              goodreadsScore,
+              storygraphScore,
+              hasGoodreads: Boolean(goodreadsScore),
+              hasStorygraph: Boolean(storygraphScore),
+              awardBadge: String(raw.awardBadge ?? '').trim().slice(0, 160),
+              finished: Boolean(raw.finished),
+              addedAt
+            });
+          }
+          saveShelf(sanitized);
           renderShelfView();
-          showToast(`Imported ${imported.length} books.`);
+          showToast(`Imported ${sanitized.length} books.`);
         } catch {
           showToast('Invalid reading shelf JSON file.');
         }
@@ -1914,6 +2009,7 @@
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
   }
 })();
